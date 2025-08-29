@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Bike Serial Check — BIKEABLE KENYA</title>
+  <meta name="description" content="Check a bike serial number across major registries. Instant Bike Index lookup + one-tap deep links to 529 Garage, BikeRegister UK, and Bikelinc AU." />
+  <link rel="icon" href="data:,">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .badge { @apply inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold; }
+    .badge-green { @apply bg-green-100 text-green-800; }
+    .badge-red { @apply bg-red-100 text-red-800; }
+    .badge-amber { @apply bg-amber-100 text-amber-800; }
+    .card { @apply rounded-2xl shadow p-5 bg-white; }
+    .muted { @apply text-sm text-gray-500; }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+  <main class="max-w-xl mx-auto p-4 sm:p-6">
+    <!-- Header / Branding -->
+    <header class="flex items-center justify-between mb-6">
+      <div class="flex items-center gap-3">
+        <!-- Replace with your logo -->
+        <div class="w-10 h-10 rounded-2xl bg-black text-white flex items-center justify-center font-bold">BK</div>
+        <div>
+          <h1 class="text-xl font-bold leading-tight">Bike Serial Check</h1>
+          <p class="muted">by <span class="font-semibold">BIKEABLE KENYA</span></p>
+        </div>
+      </div>
+      <a href="#" id="shareLink" class="hidden sm:inline text-sm underline">Share this tool</a>
+    </header>
+
+    <!-- Search Card -->
+    <section class="card mb-4">
+      <form id="form" class="flex flex-col gap-3">
+        <label for="serial" class="text-sm font-medium">Enter frame / serial number</label>
+        <input id="serial" name="serial" autocomplete="off" placeholder="e.g. WSBC6041234567"
+               class="w-full rounded-xl border border-gray-300 px-4 py-3 focus:outline-none focus:ring-2 focus:ring-black" />
+        <button id="checkBtn" type="submit"
+                class="rounded-xl bg-black text-white py-3 font-semibold hover:opacity-90 active:opacity-80">
+          Check now
+        </button>
+        <p class="muted">
+          Instant check uses the Bike Index API (global). For the most complete picture, also run the
+          one-tap cross-checks below.
+        </p>
+      </form>
+    </section>
+
+    <!-- Cross-checks -->
+    <section class="card mb-4">
+      <h2 class="font-semibold mb-2">One-tap cross-checks</h2>
+      <p class="muted mb-3">Not all registries offer public APIs. These open their official search pages.</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <a id="link529" target="_blank" rel="noopener" class="rounded-xl border px-4 py-3 hover:bg-gray-50">529 Garage — “Check a Bike”</a>
+        <a id="linkBR"  target="_blank" rel="noopener" class="rounded-xl border px-4 py-3 hover:bg-gray-50">BikeRegister UK — BikeChecker</a>
+        <a id="linkBikelinc" target="_blank" rel="noopener" class="rounded-xl border px-4 py-3 hover:bg-gray-50">Bikelinc (AU)</a>
+      </div>
+    </section>
+
+    <!-- Results -->
+    <section id="results" class="space-y-3"></section>
+
+    <!-- Footer -->
+    <footer class="mt-6 text-center muted">
+      <p>Results are indicative. Some registries don’t expose open APIs; use the cross-checks too.</p>
+      <p class="mt-1">Privacy: This page doesn’t store serials.</p>
+    </footer>
+  </main>
+
+<script>
+const q = (sel) => document.querySelector(sel);
+const results = q('#results');
+const serialInput = q('#serial');
+const shareLink = q('#shareLink');
+const link529 = q('#link529');
+const linkBR  = q('#linkBR');
+const linkBikelinc = q('#linkBikelinc');
+const checkBtn = q('#checkBtn');
+
+function normalizeSerial(s) {
+  return (s || '').trim().toUpperCase().replace(/\s+/g, '').replace(/[^A-Z0-9\-]/g, '');
+}
+
+function setDeepLinks(serial) {
+  const encoded = encodeURIComponent(serial);
+  // 529 Garage public search page (no documented querystring, but we land users on the form)
+  link529.href = 'https://project529.com/garage/bikes/search';
+  // BikeRegister UK BikeChecker (no querystring for prefill)
+  linkBR.href = 'https://www.bikeregister.com/bike-checker';
+  // Bikelinc (AU) home page (search inside after login)
+  linkBikelinc.href = 'https://bikelinc.com.au/';
+
+  // Convenience: copy serial to clipboard on click (mobile friendly)
+  [link529, linkBR, linkBikelinc].forEach(a => {
+    a.addEventListener('click', () => {
+      if (serial) navigator.clipboard?.writeText(serial).catch(()=>{});
+    }, { once: true });
+  });
+
+  // Share page link
+  const url = new URL(window.location.href);
+  url.searchParams.set('s', serial);
+  shareLink.href = url.toString();
+  shareLink.classList.remove('hidden');
+}
+
+function whatsappShareText(serial, verdict, sources) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('s', serial);
+  const lines = [
+    `Bike Serial Check`,
+    `Serial: ${serial}`,
+    `Status: ${verdict}`,
+    sources.length ? `Source(s): ${sources.join(', ')}` : '',
+    url.toString()
+  ].filter(Boolean);
+  return encodeURIComponent(lines.join('\n'));
+}
+
+function cardHTML(inner) {
+  return `<div class="card">${inner}</div>`;
+}
+
+function row(label, value) {
+  return `<div class="flex justify-between gap-4"><span class="muted">${label}</span><span class="font-medium text-right">${value}</span></div>`;
+}
+
+function verdictBadge(state) {
+  if (state === 'STOLEN') return '<span class="badge badge-red">STOLEN</span>';
+  if (state === 'POSSIBLE MATCH') return '<span class="badge badge-amber">POSSIBLE MATCH</span>';
+  return '<span class="badge badge-green">CLEAR (no stolen flag)</span>';
+}
+
+async function fetchJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+/**
+ * 1) Search Bike Index for serial
+ * 2) For top matches, fetch bike details to read stolen_record (country, etc.)
+ *    API docs: https://bikeindex.org/documentation/api_v3 (CORS supported)
+ */
+async function checkBikeIndex(serial) {
+  const base = 'https://bikeindex.org/api/v3';
+  const searchUrl = `${base}/search?serial=${encodeURIComponent(serial)}&stolenness=all`;
+  const search = await fetchJson(searchUrl);
+  const bikes = Array.isArray(search.bikes) ? search.bikes : [];
+
+  if (!bikes.length) {
+    return {
+      source: 'Bike Index',
+      verdict: 'CLEAR',
+      note: 'No matches found on Bike Index.',
+      matches: []
+    };
+  }
+
+  // Get details for top 5 to inspect stolen status & country
+  const top = bikes.slice(0, 5);
+  const details = await Promise.all(top.map(async b => {
+    try {
+      const d = await fetchJson(`${base}/bikes/${b.id}`);
+      const bike = d.bike || {};
+      const sr = bike.stolen_record || {};
+      const stolen = !!bike.stolen;
+      const country = sr.country || (sr.theft_location || '').split(',').slice(-1)[0]?.trim() || '';
+      return {
+        id: b.id,
+        title: bike.title || `${bike.manufacturer_name || 'Bike'} ${bike.frame_model || ''}`.trim(),
+        serial: bike.serial || '',
+        stolen,
+        country,
+        theft_date: sr.date_stolen ? new Date(sr.date_stolen * 1000).toISOString().slice(0,10) : '',
+        url: `https://bikeindex.org/bikes/${b.id}`
+      };
+    } catch(e) {
+      return { id: b.id, error: true };
+    }
+  }));
+
+  const stolenHits = details.filter(d => d && d.stolen);
+  let verdict = 'CLEAR';
+  if (stolenHits.length) verdict = 'STOLEN';
+  else if (details.length) verdict = 'POSSIBLE MATCH';
+
+  return {
+    source: 'Bike Index',
+    verdict,
+    note: stolenHits.length
+      ? `Found ${stolenHits.length} stolen listing(s) on Bike Index.`
+      : `Found ${details.length} similar registration(s); none marked stolen.`,
+    matches: details
+  };
+}
+
+function renderResults(serial, resBI) {
+  const sourceChips = ['Bike Index'];
+  const verdict = resBI.verdict;
+  const stolenCountries = resBI.matches.filter(m => m.stolen && m.country).map(m => m.country);
+  const countryLine = stolenCountries.length ? row('Reported in', [...new Set(stolenCountries)].join(', ')) : '';
+
+  // Summary card
+  const summary = `
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <div class="text-sm uppercase tracking-wide text-gray-500">Summary</div>
+        <div class="mt-1 text-lg font-semibold break-all">${serial}</div>
+      </div>
+      ${verdictBadge(verdict)}
+    </div>
+    <div class="mt-4 space-y-1">
+      ${row('Bike Index', resBI.note)}
+      ${countryLine}
+    </div>
+    <div class="mt-4 flex flex-wrap gap-2">
+      <a class="rounded-xl border px-4 py-2" target="_blank" rel="noopener"
+         href="https://wa.me/?text=${whatsappShareText(serial, verdict, sourceChips)}">Share via WhatsApp</a>
+      <button id="copyBtn" class="rounded-xl border px-4 py-2">Copy serial</button>
+    </div>
+  `;
+  results.innerHTML = cardHTML(summary);
+
+  // Match list (if any)
+  if (resBI.matches.length) {
+    const items = resBI.matches.map(m => `
+      <div class="rounded-xl border p-4">
+        <div class="flex items-center justify-between gap-3">
+          <a href="${m.url}" target="_blank" rel="noopener" class="font-semibold underline">${m.title || 'View on Bike Index'}</a>
+          ${m.stolen ? '<span class="badge badge-red">STOLEN</span>' : '<span class="badge badge-green">Not marked stolen</span>'}
+        </div>
+        <div class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1 text-sm">
+          ${m.serial ? row('Serial', m.serial) : ''}
+          ${m.country ? row('Country', m.country) : ''}
+          ${m.theft_date ? row('Date Stolen', m.theft_date) : ''}
+        </div>
+      </div>
+    `).join('');
+    results.insertAdjacentHTML('beforeend', cardHTML(`<h3 class="font-semibold mb-2">Possible matches</h3><div class="space-y-2">${items}</div>`));
+  }
+
+  const copyBtn = q('#copyBtn');
+  copyBtn?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(serial); copyBtn.textContent = 'Copied!'; setTimeout(()=>copyBtn.textContent='Copy serial', 1200); } catch(e){}
+  });
+}
+
+async function handleSubmit(e) {
+  e?.preventDefault?.();
+  const serial = normalizeSerial(serialInput.value);
+  if (!serial) return;
+
+  results.innerHTML = cardHTML(`<div class="flex items-center gap-3"><span class="animate-pulse w-2 h-2 rounded-full bg-black"></span> Checking Bike Index…</div>`);
+  checkBtn.disabled = true;
+
+  try {
+    setDeepLinks(serial);
+    const bi = await checkBikeIndex(serial);
+    renderResults(serial, bi);
+    // push ?s= param
+    const url = new URL(window.location.href);
+    url.searchParams.set('s', serial);
+    history.replaceState(null, '', url);
+  } catch (err) {
+    results.innerHTML = cardHTML(`<div class="text-red-700">Something went wrong. Please try again.</div>`);
+  } finally {
+    checkBtn.disabled = false;
+  }
+}
+
+// Autofill from ?s=SERIAL
+(function init() {
+  const params = new URLSearchParams(window.location.search);
+  const pre = normalizeSerial(params.get('s'));
+  if (pre) {
+    serialInput.value = pre;
+    setDeepLinks(pre);
+    handleSubmit();
+  }
+  document.getElementById('form').addEventListener('submit', handleSubmit);
+})();
+</script>
+</body>
+</html>
